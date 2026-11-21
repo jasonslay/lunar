@@ -1,6 +1,8 @@
 use bevy::input::keyboard::KeyCode;
 use bevy::prelude::*;
 
+use crate::lander::HOVER_THROTTLE;
+
 #[derive(Resource, Default)]
 pub struct ThrustInput {
     pub main: f32,
@@ -15,12 +17,21 @@ pub fn read_player_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut input: ResMut<ThrustInput>,
 ) {
-    input.main = if keyboard.any_pressed([
+    let full_main = keyboard.any_pressed([
         KeyCode::ArrowUp,
         KeyCode::KeyW,
         KeyCode::Space,
-    ]) {
+    ]);
+    let low_main = keyboard.any_pressed([
+        KeyCode::ArrowDown,
+        KeyCode::KeyS,
+        KeyCode::ShiftLeft,
+        KeyCode::ShiftRight,
+    ]);
+    input.main = if full_main {
         1.0
+    } else if low_main {
+        HOVER_THROTTLE
     } else {
         0.0
     };
@@ -77,7 +88,16 @@ fn merge_touch_input(input: &mut ThrustInput) {
             .unwrap_or(false)
     };
 
-    input.main = input.main.max(read_f32("main"));
+    let touch_main = read_f32("main");
+    let touch_low = read_f32("low");
+    let touch_throttle = if touch_main > 0.0 {
+        1.0
+    } else if touch_low > 0.0 {
+        HOVER_THROTTLE
+    } else {
+        0.0
+    };
+    input.main = input.main.max(touch_throttle);
     input.tilt_left = input.tilt_left.max(read_f32("tilt_left"));
     input.tilt_right = input.tilt_right.max(read_f32("tilt_right"));
     input.toggle_autopilot |= read_bool("toggle_autopilot");

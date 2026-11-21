@@ -42,16 +42,6 @@
           el.textContent = "Boot error:\n" + message;
         };
 
-        (function () {
-          var boot = document.getElementById("boot-status");
-          if (boot) {
-            boot.removeAttribute("hidden");
-            boot.textContent = "Loading Lunar Lander…";
-            boot.style.cssText =
-              "padding:1rem;font:16px/1.5 monospace;background:#102016;border-bottom:1px solid #2d6b3c;color:#8cff9a;";
-          }
-        })();
-
         window.addEventListener("error", function (event) {
           if (window.lunarIsControlFlowException(event.error || event.message)) {
             document.getElementById("boot-status")?.setAttribute("hidden", "");
@@ -88,6 +78,17 @@
       })();
     </script>
     <div id="boot-status" aria-live="polite" hidden></div>
+    <script>
+      (function () {
+        var boot = document.getElementById("boot-status");
+        if (boot) {
+          boot.removeAttribute("hidden");
+          boot.textContent = "Loading Lunar Lander…";
+          boot.style.cssText =
+            "padding:1rem;font:16px/1.5 monospace;background:#102016;border-bottom:1px solid #2d6b3c;color:#8cff9a;";
+        }
+      })();
+    </script>
     <a
       class="github-link"
       href="https://github.com/jasonslay/lunar"
@@ -108,12 +109,12 @@
       <header class="header">
         <h1 class="header-title" aria-label="Lunar Lander"></h1>
         <p class="controls-desktop">
-          Arrow keys / WASD / Space to fly. <kbd>P</kbd> autopilot,
-          <kbd>R</kbd> reset, <kbd>N</kbd> new terrain.
+          Arrow keys / WASD / Space to fly (<kbd>Down</kbd>/<kbd>S</kbd>/<kbd>Shift</kbd> for
+          hover thrust). <kbd>P</kbd> autopilot, <kbd>R</kbd> reset, <kbd>N</kbd> new terrain.
         </p>
         <p class="controls-mobile">
-          Use the on-screen controls to fly. Tap AP for autopilot, R to reset,
-          N for new terrain.
+          Use the on-screen controls to fly (LO for hover thrust). Tap AP for autopilot, R to
+          reset, N for new terrain.
         </p>
       </header>
       <div id="game-shell" class="game-shell">
@@ -127,6 +128,13 @@
             tabindex="0"
             data-thrust="left"
             aria-label="Tilt left"
+          ></div>
+          <div
+            class="touch-btn touch-btn--thrust touch-btn--low"
+            role="button"
+            tabindex="0"
+            data-thrust="low"
+            aria-label="Hover thrust"
           ></div>
           <div
             class="touch-btn touch-btn--thrust touch-btn--main"
@@ -169,6 +177,6 @@
         </div>
       </div>
     </main>
-    <script src="/lunar/controls.js?v=5"></script>
+    <script src="/lunar/controls.js?v=6"></script>
   </body>
 </html>

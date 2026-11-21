@@ -1,6 +1,6 @@
 use glam::Vec2;
 
-use crate::lander::{Lander, LANDER_MASS, MAIN_THRUST_FORCE};
+use crate::lander::{Lander, HOVER_THROTTLE, LANDER_MASS, MAIN_THRUST_FORCE};
 use crate::physics::MOON_GRAVITY;
 use crate::world::World;
 
@@ -15,7 +15,8 @@ const MAX_GUIDANCE_PITCH: f32 = 0.7;
 const HIGH_ALT_MAX_PITCH: f32 = 0.85;
 const RECOVER_ANGLE: f32 = 0.9;
 const FLIP_ANGLE: f32 = std::f32::consts::FRAC_PI_2 - 0.05;
-const HOVER_THROTTLE: f32 = LANDER_MASS * MOON_GRAVITY / MAIN_THRUST_FORCE;
+/// COM-to-feet offset so profile altitude matches the HUD clearance + gear.
+const GEAR_ALT_BIAS: f32 = 1.55;
 
 /// Horizontal offset (m) inside which final descent is allowed.
 const CENTER_CAPTURE_RANGE: f32 = 2.1;
@@ -266,6 +267,30 @@ fn target_vertical_velocity(alt: f32, range: f32, vx: f32, pad_half: f32) -> f32
     }
 }
 
+/// Floor throttle when falling faster than the vertical profile allows.
+fn arrest_throttle(
+    alt: f32,
+    vel_y: f32,
+    target_vy: f32,
+    upward: f32,
+    in_corridor_low: bool,
+) -> f32 {
+    if alt < 16.0 && vel_y > 3.0 {
+        return 1.0;
+    }
+    let mut floor: f32 = 0.0;
+    if upward < 0.9 && vel_y > target_vy + 0.8 {
+        floor = floor.max((HOVER_THROTTLE / upward.max(0.3)).min(1.0));
+    }
+    if alt < 22.0 && vel_y > target_vy + 0.4 {
+        floor = floor.max((HOVER_THROTTLE / upward.max(0.3)).min(1.0));
+    }
+    if in_corridor_low {
+        floor = floor.max((HOVER_THROTTLE / upward.max(0.45)).min(0.92));
+    }
+    floor
+}
+
 pub fn compute_thrust(
     lander: &Lander,
     world: &World,
@@ -278,7 +303,10 @@ pub fn compute_thrust(
 
     let pos = lander.body.pos;
     let vel = lander.body.vel;
-    let alt = world.altitude(pos.x, pos.y).max(0.1);
+    // Feet clearance (HUD) plus gear bias ≈ former COM altitude, so the tuned
+    // envelope stays valid while still tracking the same AGL the pilot sees.
+    let feet = world.clearance_above_terrain(&lander.hull_world).max(0.0);
+    let alt = (feet + GEAR_ALT_BIAS).max(0.1);
     let dx = world.pad_center_x - pos.x;
     let range = dx.abs();
     let pad_half = (world.pad_end_x - world.pad_start_x) * 0.5;
@@ -303,11 +331,11 @@ pub fn compute_thrust(
     if vel.x.abs() > 12.0 && alt > 18.0 {
         max_pitch = max_pitch.max(HIGH_ALT_MAX_PITCH);
     }
-    // Never pitch so far that we cannot arrest the current descent before impact.
+    // Never pitch so far that we cannot arrest before the feet hit.
     // max upward accel at pitch θ is (T/m)*cos(θ); require margin over gravity + braking.
     let thrust_accel = MAIN_THRUST_FORCE / LANDER_MASS;
-    if vel.y > 1.0 && alt < 40.0 {
-        let stop_accel = (vel.y * vel.y) / (2.0 * alt.max(0.5));
+    if vel.y > 1.0 && feet < 40.0 {
+        let stop_accel = (vel.y * vel.y) / (2.0 * feet.max(0.5));
         let need_up = (MOON_GRAVITY + stop_accel * 1.15).min(thrust_accel * 0.98);
         let min_cos = (need_up / thrust_accel).clamp(0.35, 1.0);
         let pitch_cap = min_cos.acos();
@@ -374,27 +402,9 @@ pub fn compute_thrust(
     let main_dir = lander.world_thrust_direction(&lander.main_thruster);
     let upward = upward_thrust_fraction(main_dir);
     let mut main = main_throttle_for_vertical(lander, desired_vertical_accel, 1.0);
-
-    // Pitched braking steals vertical thrust — compensate when descending too fast.
-    if upward < 0.9 && vel.y > target_vy + 0.8 {
-        let hover = (HOVER_THROTTLE / upward.max(0.3)).min(1.0);
-        main = main.max(hover);
-    }
-
-    if alt < 22.0 && vel.y > target_vy + 0.4 {
-        main = main.max((HOVER_THROTTLE / upward.max(0.3)).min(1.0));
-    }
-
-    // Hard pull-up: commit full throttle when impact is imminent.
-    if alt < 16.0 && vel.y > 3.0 {
-        main = 1.0;
-    }
-
-    if in_landing_corridor(alt, range, pad_half) && !captured && alt < 5.0 && vel.y > 1.0 {
-        // Arrest a dive near the surface while still translating; don't force a hover.
-        let hover = (HOVER_THROTTLE / upward.max(0.45)).min(0.92);
-        main = main.max(hover);
-    }
+    let corridor_low =
+        in_landing_corridor(alt, range, pad_half) && !captured && alt < 5.0 && vel.y > 1.0;
+    main = main.max(arrest_throttle(alt, vel.y, target_vy, upward, corridor_low));
 
     (main, tilt_left, tilt_right)
 }
@@ -402,7 +412,10 @@ pub fn compute_thrust(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{GameState, GameStatus, INITIAL_DESCENT_VY, INITIAL_ORBITAL_SPEED};
+    use crate::game::{
+        GameState, GameStatus, INITIAL_DESCENT_VY, INITIAL_ORBITAL_SPEED, SPAWN_ALTITUDE,
+        SPAWN_DOWNRANGE,
+    };
     use crate::physics::{sum_thrusters, PHYSICS_DT};
     use crate::world::{World, WORLD_MIN_X, WORLD_WIDTH};
 
@@ -480,8 +493,8 @@ mod tests {
     }
 
     fn spawn_approach_lander(world: &World) -> Lander {
-        let spawn_y = (world.pad_y - 50.0).max(12.0);
-        let spawn_x = (world.pad_center_x + 480.0).clamp(8.0, WORLD_WIDTH - 8.0);
+        let spawn_y = (world.pad_y - SPAWN_ALTITUDE).max(12.0);
+        let spawn_x = (world.pad_center_x + SPAWN_DOWNRANGE).clamp(8.0, WORLD_WIDTH - 8.0);
         let initial_vel = Vec2::new(-INITIAL_ORBITAL_SPEED, INITIAL_DESCENT_VY);
 
         let mut lander = Lander::new(Vec2::new(spawn_x, spawn_y));
@@ -683,7 +696,7 @@ mod tests {
                 "seed {seed} landed {dx:.2} m from pad center"
             );
             assert!(
-                game.fuel > 200.0,
+                game.fuel > 150.0,
                 "seed {seed} nearly dry on touchdown ({:.0})",
                 game.fuel
             );

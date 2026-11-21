@@ -3,13 +3,13 @@ use glam::Vec2;
 
 use crate::autopilot;
 use crate::input::{thrust_from_input, ThrustInput};
-use crate::lander::{Lander, FUEL_BURN_RATE, FUEL_CAPACITY};
+use crate::lander::{Lander, FUEL_CAPACITY};
 use crate::physics::{sum_thrusters, PHYSICS_DT};
 use crate::world::{World, WORLD_HEIGHT, WORLD_WIDTH, TERRAIN_MAX_X, TERRAIN_MIN_X, VIEW_WIDTH};
 
-const SPAWN_ALTITUDE: f32 = 50.0;
+pub(crate) const SPAWN_ALTITUDE: f32 = 50.0;
 const MIN_SPAWN_Y: f32 = 12.0;
-const SPAWN_DOWNRANGE: f32 = 520.0;
+pub(crate) const SPAWN_DOWNRANGE: f32 = 520.0;
 pub(crate) const INITIAL_ORBITAL_SPEED: f32 = 36.0;
 pub(crate) const INITIAL_DESCENT_VY: f32 = 5.0;
 const MAX_LANDING_VY: f32 = 3.0;
@@ -30,6 +30,30 @@ pub enum GameStatus {
     Crashed,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum CrashReason {
+    #[default]
+    None,
+    OffPad,
+    TooFastVertical,
+    TooFastHorizontal,
+    TooTilted,
+    OutOfBounds,
+}
+
+impl CrashReason {
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::OffPad => Some("off pad"),
+            Self::TooFastVertical => Some("vertical speed"),
+            Self::TooFastHorizontal => Some("horizontal speed"),
+            Self::TooTilted => Some("tilt"),
+            Self::OutOfBounds => Some("out of bounds"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct LandingScore {
     pub total: u32,
@@ -45,6 +69,8 @@ pub struct GameState {
     pub fuel: f32,
     /// Set on a successful landing; zero while flying or after a crash.
     pub score: LandingScore,
+    /// Why the last crash failed the soft-landing checks (or out of bounds).
+    pub crash_reason: CrashReason,
     pub seed: u64,
     pub autopilot: bool,
     autopilot_smoothed_pitch: f32,
@@ -71,6 +97,7 @@ impl GameState {
             status: GameStatus::Flying,
             fuel: FUEL_CAPACITY,
             score: LandingScore::default(),
+            crash_reason: CrashReason::None,
             seed,
             autopilot: false,
             autopilot_smoothed_pitch: 0.0,
@@ -200,17 +227,15 @@ fn physics_step(game: &mut GameState, input: &ThrustInput) {
         thrust_from_input(input)
     };
 
-    let thrust_active = main + rot_l + rot_r;
-    if thrust_active > 0.0 && game.fuel > 0.0 {
-        let burn = FUEL_BURN_RATE * thrust_active.min(1.0) * PHYSICS_DT;
-        game.fuel = (game.fuel - burn).max(0.0);
+    let burn_rate = Lander::fuel_burn_rate(main, rot_l, rot_r);
+    if burn_rate > 0.0 && game.fuel > 0.0 {
+        game.fuel = (game.fuel - burn_rate * PHYSICS_DT).max(0.0);
+        if game.fuel <= 0.0 {
+            main = 0.0;
+            rot_l = 0.0;
+            rot_r = 0.0;
+        }
     } else {
-        main = 0.0;
-        rot_l = 0.0;
-        rot_r = 0.0;
-    }
-
-    if game.fuel <= 0.0 {
         main = 0.0;
         rot_l = 0.0;
         rot_r = 0.0;
@@ -236,6 +261,7 @@ fn physics_step(game: &mut GameState, input: &ThrustInput) {
     {
         game.status = GameStatus::Crashed;
         game.score = LandingScore::default();
+        game.crash_reason = CrashReason::OutOfBounds;
     }
 }
 
@@ -256,6 +282,7 @@ fn resolve_landing(game: &mut GameState) {
     if on_pad && vy <= MAX_LANDING_VY && vx <= MAX_LANDING_VX && angle <= MAX_LANDING_ANGLE {
         game.status = GameStatus::Landed;
         game.score = compute_landing_score(game.fuel, vy, vx, angle);
+        game.crash_reason = CrashReason::None;
         game.lander.body.vel = Vec2::ZERO;
         game.lander.body.angular_vel = 0.0;
         game.lander.set_throttles(0.0, 0.0, 0.0);
@@ -265,6 +292,15 @@ fn resolve_landing(game: &mut GameState) {
     } else {
         game.status = GameStatus::Crashed;
         game.score = LandingScore::default();
+        game.crash_reason = if !on_pad {
+            CrashReason::OffPad
+        } else if vy > MAX_LANDING_VY {
+            CrashReason::TooFastVertical
+        } else if vx > MAX_LANDING_VX {
+            CrashReason::TooFastHorizontal
+        } else {
+            CrashReason::TooTilted
+        };
         game.lander.set_throttles(0.0, 0.0, 0.0);
     }
 }

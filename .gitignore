@@ -1,3 +1,5 @@
 /target
 /rust_out
 /dist
+__pycache__/
+*.pyc

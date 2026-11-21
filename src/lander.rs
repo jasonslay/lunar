@@ -1,6 +1,6 @@
 use glam::Vec2;
 
-use crate::physics::{RigidBody, Thruster};
+use crate::physics::{RigidBody, Thruster, MOON_GRAVITY};
 
 pub const LANDER_WIDTH: f32 = 3.2;
 pub const LANDER_HEIGHT: f32 = 3.4;
@@ -8,7 +8,10 @@ pub const LANDER_MASS: f32 = 16_000.0;
 pub const MAIN_THRUST_FORCE: f32 = 45_000.0;
 pub const ROTATE_THRUST_FORCE: f32 = 4_500.0;
 pub const FUEL_CAPACITY: f32 = 2_000.0;
+/// Propellant mass flow at full main-engine thrust (kg/s). Attitude jets scale by force.
 pub const FUEL_BURN_RATE: f32 = 15.0;
+/// Throttle that roughly nulls lunar weight with the main engine upright.
+pub const HOVER_THROTTLE: f32 = LANDER_MASS * MOON_GRAVITY / MAIN_THRUST_FORCE;
 
 /// Solid fill for ascent + descent stages (legs drawn as wireframe only).
 pub const LANDER_BODY_FILL: [Vec2; 9] = [
@@ -165,6 +168,14 @@ impl Lander {
         self.throttle_tilt_right = tilt_right;
     }
 
+    /// Mass-flow (kg/s) for the given throttle commands, scaled by force produced.
+    pub fn fuel_burn_rate(main: f32, tilt_left: f32, tilt_right: f32) -> f32 {
+        let force = MAIN_THRUST_FORCE * main.max(0.0)
+            + ROTATE_THRUST_FORCE * tilt_left.max(0.0)
+            + ROTATE_THRUST_FORCE * tilt_right.max(0.0);
+        FUEL_BURN_RATE * (force / MAIN_THRUST_FORCE)
+    }
+
     pub fn world_thrust_direction(&self, thruster: &Thruster) -> Vec2 {
         self.body.rotate_local_to_world(thruster.local_direction.normalize())
     }
@@ -192,5 +203,21 @@ impl Lander {
             .iter()
             .map(|v| v.y)
             .fold(f32::NEG_INFINITY, f32::max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuel_burn_scales_with_force() {
+        let main = Lander::fuel_burn_rate(1.0, 0.0, 0.0);
+        let rcs = Lander::fuel_burn_rate(0.0, 1.0, 0.0);
+        let both = Lander::fuel_burn_rate(1.0, 1.0, 1.0);
+        assert!((main - FUEL_BURN_RATE).abs() < 1e-4);
+        assert!((rcs - FUEL_BURN_RATE * ROTATE_THRUST_FORCE / MAIN_THRUST_FORCE).abs() < 1e-4);
+        assert!(both > main);
+        assert!((both - (main + 2.0 * rcs)).abs() < 1e-4);
     }
 }

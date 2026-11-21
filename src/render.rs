@@ -936,7 +936,13 @@ pub fn update_hud(
                 *vis = Visibility::Visible;
             }
             GameStatus::Crashed => {
-                **text = "CRASHED - Press R to retry, N for new terrain".into();
+                **text = match game.crash_reason.label() {
+                    Some(reason) => format!(
+                        "CRASHED ({reason}) - Press R to retry, N for new terrain"
+                    ),
+                    None => "CRASHED - Press R to retry, N for new terrain".into(),
+                }
+                .into();
                 *vis = Visibility::Visible;
             }
         }

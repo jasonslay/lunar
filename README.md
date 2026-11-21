@@ -8,8 +8,8 @@ A physics-based 2D lunar lander built in Rust with [Bevy](https://bevyengine.org
 
 - **Rigid-body physics** — 16,000 kg lander, 45 kN main engine, attitude thrusters with realistic torque from offset thrust
 - **Lunar gravity** — 1.62 m/s² surface gravity in SI units (meters, m/s, kg, newtons)
-- **Procedural terrain** — rolling hills with a flat pad in the left portion of a 700 m wide map
-- **Apollo-style approach** — spawn 480 m downrange at ~18 m/s horizontal velocity toward the pad
+- **Procedural terrain** — rolling hills with a flat pad in the left portion of a 760 m wide map
+- **Apollo-style approach** — spawn 520 m downrange at ~36 m/s horizontal velocity toward the pad
 - **Autopilot** — press `P` for guided landing with attitude damping and glide-slope guidance
 - **Retro HUD** — altitude above local terrain, velocities, angle, fuel, autopilot status
 - **Landing score** — up to 10,000 points from remaining fuel and how soft the touchdown was
@@ -57,14 +57,15 @@ Each deploy to `main` publishes a GitHub Release from the semver in `Cargo.toml`
 
 | Key | Action |
 |-----|--------|
-| `Up` / `W` / `Space` | Main engine |
+| `Up` / `W` / `Space` | Main engine (full thrust) |
+| `Down` / `S` / `Shift` | Main engine (hover / low thrust) |
 | `Left` / `A` | Tilt left (CCW) |
 | `Right` / `D` | Tilt right (CW) |
 | `P` | Toggle autopilot |
 | `R` | Reset current terrain |
 | `N` | New procedural terrain (new seed) |
 
-On touch devices, on-screen buttons appear below the game (hold ◀ ▲ ▶ to fly; tap AP / R / N for actions).
+On touch devices, on-screen buttons appear below the game (hold ◀ LO ▲ ▶ to fly; tap AP / R / N for actions).
 
 ## Landing criteria
 

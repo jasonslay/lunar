@@ -139,7 +139,7 @@ canvas {
 }
 
 .touch-row--fly {
-  grid-template-columns: 1fr 1.2fr 1fr;
+  grid-template-columns: 1fr 0.9fr 1.2fr 1fr;
 }
 
 .touch-row--actions {
@@ -175,6 +175,10 @@ canvas {
 
 .touch-btn--left::before {
   content: "◀";
+}
+
+.touch-btn--low::before {
+  content: "LO";
 }
 
 .touch-btn--main::before {

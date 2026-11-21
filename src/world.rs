@@ -220,7 +220,7 @@ mod altitude_tests {
     #[test]
     fn clearance_uses_local_terrain_not_pad_elevation() {
         let world = World::generate(42);
-        let spawn_x = (world.pad_center_x + 480.0).clamp(8.0, WORLD_WIDTH - 8.0);
+        let spawn_x = (world.pad_center_x + 520.0).clamp(8.0, WORLD_WIDTH - 8.0);
         let ground = world.height_at(spawn_x);
         let spawn_y = ground - 50.0;
         let pad_relative = world.pad_y - spawn_y;

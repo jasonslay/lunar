@@ -1,6 +1,7 @@
 (() => {
   const state = {
     main: 0,
+    low: 0,
     tilt_left: 0,
     tilt_right: 0,
     toggle_autopilot: false,
@@ -14,10 +15,12 @@
 
   function syncThrust() {
     state.main = 0;
+    state.low = 0;
     state.tilt_left = 0;
     state.tilt_right = 0;
     for (const thrust of activeThrust.values()) {
       if (thrust === "main") state.main = 1;
+      if (thrust === "low") state.low = 1;
       if (thrust === "left") state.tilt_left = 1;
       if (thrust === "right") state.tilt_right = 1;
     }
@@ -261,6 +264,36 @@
     button.addEventListener("lostpointercapture", release);
   }
 
+  function bindThrustButtonKeyboard(button) {
+    const thrust = button.dataset.thrust;
+    if (!thrust) return;
+    const keyId = `key:${thrust}`;
+
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      if (activeThrust.has(keyId)) return;
+      activeThrust.set(keyId, thrust);
+      syncThrust();
+      startSelectionGuard();
+    });
+
+    button.addEventListener("keyup", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      if (activeThrust.delete(keyId)) {
+        syncThrust();
+      }
+      clearSelection();
+    });
+
+    button.addEventListener("blur", () => {
+      if (activeThrust.delete(keyId)) {
+        syncThrust();
+      }
+    });
+  }
+
   function setAutopilotButtonOn(on) {
     const button = document.querySelector('[data-action="autopilot"]');
     if (!button) return;
@@ -321,6 +354,12 @@
     } else {
       button.addEventListener("click", fire);
     }
+
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      fire(event);
+    });
   }
 
   function init() {
@@ -334,6 +373,7 @@
       } else {
         bindThrustButtonPointer(button);
       }
+      bindThrustButtonKeyboard(button);
     });
     document.querySelectorAll("[data-action]").forEach(bindActionButton);
 
