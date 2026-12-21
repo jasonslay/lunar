@@ -1,6 +1,6 @@
 use glam::Vec2;
 
-use crate::physics::{RigidBody, Thruster, MOON_GRAVITY};
+use crate::physics::{MOON_GRAVITY, RigidBody, Thruster};
 
 pub const LANDER_WIDTH: f32 = 3.2;
 pub const LANDER_HEIGHT: f32 = 3.4;
@@ -71,20 +71,8 @@ impl Lander {
         let rcs_r = Vec2::new(0.32, -1.62);
 
         let hull_local = vec![
-            apex,
-            asc_tl,
-            asc_bl,
-            des_tl,
-            des_bl,
-            leg_l_out,
-            leg_l_in,
-            bell_tip,
-            leg_r_in,
-            leg_r_out,
-            des_br,
-            des_tr,
-            asc_br,
-            asc_tr,
+            apex, asc_tl, asc_bl, des_tl, des_bl, leg_l_out, leg_l_in, bell_tip, leg_r_in,
+            leg_r_out, des_br, des_tr, asc_br, asc_tr,
         ];
 
         let frame_local = vec![
@@ -154,7 +142,12 @@ impl Lander {
         }
     }
 
-    pub fn active_thrusters(&self, main: f32, tilt_left: f32, tilt_right: f32) -> Vec<(Thruster, f32)> {
+    pub fn active_thrusters(
+        &self,
+        main: f32,
+        tilt_left: f32,
+        tilt_right: f32,
+    ) -> Vec<(Thruster, f32)> {
         vec![
             (self.main_thruster.clone(), main),
             (self.rotate_ccw.clone(), tilt_left),
@@ -168,6 +161,17 @@ impl Lander {
         self.throttle_tilt_right = tilt_right;
     }
 
+    /// Main-engine throttle that cancels lunar weight at the current pitch.
+    /// Full thrust is the best hover attempt once the engine is nearly sideways.
+    pub fn hover_throttle_for_angle(angle: f32) -> f32 {
+        let upward = angle.cos().max(0.0);
+        if upward < 0.2 {
+            1.0
+        } else {
+            (HOVER_THROTTLE / upward).min(1.0)
+        }
+    }
+
     /// Mass-flow (kg/s) for the given throttle commands, scaled by force produced.
     pub fn fuel_burn_rate(main: f32, tilt_left: f32, tilt_right: f32) -> f32 {
         let force = MAIN_THRUST_FORCE * main.max(0.0)
@@ -177,7 +181,8 @@ impl Lander {
     }
 
     pub fn world_thrust_direction(&self, thruster: &Thruster) -> Vec2 {
-        self.body.rotate_local_to_world(thruster.local_direction.normalize())
+        self.body
+            .rotate_local_to_world(thruster.local_direction.normalize())
     }
 
     pub fn thruster_world_position(&self, thruster: &Thruster) -> Vec2 {
@@ -192,9 +197,15 @@ impl Lander {
 
     pub fn thruster_world_positions(&self) -> [Vec2; 3] {
         [
-            self.body.pos + self.body.rotate_local_to_world(self.main_thruster.local_offset),
+            self.body.pos
+                + self
+                    .body
+                    .rotate_local_to_world(self.main_thruster.local_offset),
             self.body.pos + self.body.rotate_local_to_world(self.rotate_cw.local_offset),
-            self.body.pos + self.body.rotate_local_to_world(self.rotate_ccw.local_offset),
+            self.body.pos
+                + self
+                    .body
+                    .rotate_local_to_world(self.rotate_ccw.local_offset),
         ]
     }
 
@@ -219,5 +230,23 @@ mod tests {
         assert!((rcs - FUEL_BURN_RATE * ROTATE_THRUST_FORCE / MAIN_THRUST_FORCE).abs() < 1e-4);
         assert!(both > main);
         assert!((both - (main + 2.0 * rcs)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn hover_throttle_grows_with_pitch() {
+        let upright = Lander::hover_throttle_for_angle(0.0);
+        assert!((upright - HOVER_THROTTLE).abs() < 1e-5);
+
+        let pitched = 20.1_f32.to_radians();
+        let tilted = Lander::hover_throttle_for_angle(pitched);
+        let expected = HOVER_THROTTLE / pitched.cos();
+        assert!((tilted - expected).abs() < 1e-5);
+        assert!(tilted > upright);
+
+        assert_eq!(Lander::hover_throttle_for_angle(1.4), 1.0);
+        assert_eq!(
+            Lander::hover_throttle_for_angle(-20.1_f32.to_radians()),
+            tilted
+        );
     }
 }

@@ -2,19 +2,19 @@ use bevy::prelude::*;
 use glam::Vec2;
 
 use crate::autopilot;
-use crate::input::{thrust_from_input, ThrustInput};
-use crate::lander::{Lander, FUEL_CAPACITY};
-use crate::physics::{sum_thrusters, PHYSICS_DT};
-use crate::world::{World, WORLD_HEIGHT, WORLD_WIDTH, TERRAIN_MAX_X, TERRAIN_MIN_X, VIEW_WIDTH};
+use crate::input::{ThrustInput, thrust_from_input};
+use crate::lander::{FUEL_CAPACITY, Lander};
+use crate::physics::{PHYSICS_DT, sum_thrusters};
+use crate::world::{TERRAIN_MAX_X, TERRAIN_MIN_X, VIEW_WIDTH, WORLD_HEIGHT, WORLD_WIDTH, World};
 
 pub(crate) const SPAWN_ALTITUDE: f32 = 50.0;
 const MIN_SPAWN_Y: f32 = 12.0;
 pub(crate) const SPAWN_DOWNRANGE: f32 = 520.0;
 pub(crate) const INITIAL_ORBITAL_SPEED: f32 = 36.0;
 pub(crate) const INITIAL_DESCENT_VY: f32 = 5.0;
-const MAX_LANDING_VY: f32 = 3.0;
-const MAX_LANDING_VX: f32 = 2.0;
-const MAX_LANDING_ANGLE: f32 = 15.0_f32.to_radians();
+pub(crate) const MAX_LANDING_VY: f32 = 3.0;
+pub(crate) const MAX_LANDING_VX: f32 = 2.0;
+pub(crate) const MAX_LANDING_ANGLE: f32 = 15.0_f32.to_radians();
 /// Perfect soft landing with full tanks.
 const MAX_LANDING_SCORE: f32 = 10_000.0;
 const FUEL_SCORE_WEIGHT: f32 = 0.5;
@@ -172,11 +172,7 @@ impl GameState {
     }
 }
 
-pub fn update_game(
-    time: Res<Time>,
-    mut input: ResMut<ThrustInput>,
-    mut game: ResMut<GameState>,
-) {
+pub fn update_game(time: Res<Time>, mut input: ResMut<ThrustInput>, mut game: ResMut<GameState>) {
     if input.reset {
         game.reset();
         input.toggle_autopilot = false;
@@ -224,7 +220,13 @@ fn physics_step(game: &mut GameState, input: &ThrustInput) {
             &mut game.autopilot_smoothed_pitch,
         )
     } else {
-        thrust_from_input(input)
+        let (main, rot_l, rot_r) = thrust_from_input(input);
+        let main = if input.hover {
+            crate::lander::Lander::hover_throttle_for_angle(game.lander.body.angle)
+        } else {
+            main
+        };
+        (main, rot_l, rot_r)
     };
 
     let burn_rate = Lander::fuel_burn_rate(main, rot_l, rot_r);
@@ -246,7 +248,9 @@ fn physics_step(game: &mut GameState, input: &ThrustInput) {
     let thrusters = game.lander.active_thrusters(main, rot_l, rot_r);
     let (force, torque) = sum_thrusters(&game.lander.body, &thrusters);
 
-    game.lander.body.apply_force_and_torque(force, torque, PHYSICS_DT);
+    game.lander
+        .body
+        .apply_force_and_torque(force, torque, PHYSICS_DT);
     game.lander.body.apply_gravity(PHYSICS_DT);
     game.lander.body.integrate(PHYSICS_DT);
     game.lander.update_hull_world();
@@ -351,7 +355,8 @@ mod tests {
     #[test]
     fn hard_landing_scores_less_than_soft() {
         let soft = compute_landing_score(1_000.0, 0.2, 0.1, 0.0);
-        let hard = compute_landing_score(1_000.0, MAX_LANDING_VY, MAX_LANDING_VX, MAX_LANDING_ANGLE);
+        let hard =
+            compute_landing_score(1_000.0, MAX_LANDING_VY, MAX_LANDING_VX, MAX_LANDING_ANGLE);
         assert!(soft.total > hard.total);
         assert_eq!(soft.fuel, hard.fuel);
         assert!(soft.soft > hard.soft);
@@ -365,5 +370,37 @@ mod tests {
         assert!(high.total > low.total);
         assert!(high.fuel > low.fuel);
         assert_eq!(high.soft, low.soft);
+    }
+
+    #[test]
+    fn spawn_range_is_negative_downrange() {
+        let game = GameState::new(42);
+        let range = game.world.pad_center_x - game.lander.body.pos.x;
+        assert!(
+            range < -400.0,
+            "expected pad hundreds of meters to the left, got {range}"
+        );
+    }
+
+    #[test]
+    fn pitched_hover_holds_vertical_speed() {
+        let mut game = GameState::new(42);
+        let start_vy = game.lander.body.vel.y;
+        let input = ThrustInput {
+            hover: true,
+            ..Default::default()
+        };
+
+        for _ in 0..60 {
+            physics_step(&mut game, &input);
+        }
+
+        assert!(
+            (game.lander.body.vel.y - start_vy).abs() < 0.2,
+            "pitched hover should cancel gravity, vy {} -> {}",
+            start_vy,
+            game.lander.body.vel.y
+        );
+        assert!(game.lander.throttle_main > crate::lander::HOVER_THROTTLE);
     }
 }
