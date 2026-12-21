@@ -8,14 +8,18 @@ use bevy::window::PrimaryWindow;
 use glam::Vec2;
 use rand::Rng;
 
-use crate::game::{GameState, GameStatus};
-use crate::lander::{Lander, LANDER_BODY_FILL};
-use crate::physics::{Thruster, PIXELS_PER_METER};
-use crate::world::{World, SCREEN_HEIGHT, SCREEN_WIDTH, TERRAIN_MARKER_SPACING, TERRAIN_MAX_X, TERRAIN_MIN_X};
+use crate::game::{GameState, GameStatus, MAX_LANDING_ANGLE, MAX_LANDING_VX, MAX_LANDING_VY};
+use crate::lander::{LANDER_BODY_FILL, Lander};
+use crate::physics::{PIXELS_PER_METER, Thruster};
+use crate::world::{
+    SCREEN_HEIGHT, SCREEN_WIDTH, TERRAIN_MARKER_SPACING, TERRAIN_MAX_X, TERRAIN_MIN_X, World,
+};
 
 const GREEN: Color = Color::srgb(0.2, 1.0, 0.4);
 const DIM_GREEN: Color = Color::srgb(0.1, 0.5, 0.2);
 const BRIGHT_GREEN: Color = Color::srgb(0.4, 1.0, 0.6);
+const AMBER: Color = Color::srgb(1.0, 0.82, 0.25);
+const LIMIT_RED: Color = Color::srgb(1.0, 0.38, 0.28);
 const LANDER_FILL: Color = Color::srgb(0.1, 0.48, 0.2);
 
 const PLUME_CORE: Color = Color::srgb(1.0, 0.75, 0.2);
@@ -33,8 +37,8 @@ const SKY_TOP: f32 = 4.0;
 const SKY_HEIGHT: f32 = SCREEN_HEIGHT - SKY_TOP;
 const HUD_MARGIN: f32 = 14.0;
 const HUD_BG_WIDTH: f32 = 210.0;
-const HUD_BG_HEIGHT: f32 = 172.0;
-const HUD_LINE_COUNT: usize = 7;
+const HUD_BG_HEIGHT: f32 = 194.0;
+const HUD_LINE_COUNT: usize = 8;
 const HUD_BG_PAD: f32 = 10.0;
 const HUD_FONT_SIZE: f32 = 18.0;
 const HUD_LINE_STEP: f32 = 22.0;
@@ -153,12 +157,12 @@ pub fn setup_hud(
     commands.spawn((
         StatusText,
         Text2d::new(""),
-            TextFont {
-                font_size: FontSize::Px(STATUS_FONT_SIZE),
-                ..default()
-            },
-            TextColor(BRIGHT_GREEN),
-            Anchor::CENTER,
+        TextFont {
+            font_size: FontSize::Px(STATUS_FONT_SIZE),
+            ..default()
+        },
+        TextColor(BRIGHT_GREEN),
+        Anchor::CENTER,
         Transform::from_xyz(0.0, 0.0, 1.0),
         Visibility::Hidden,
         UI_LAYERS,
@@ -181,10 +185,7 @@ pub fn setup_hud(
 }
 
 fn lander_fill_mesh(vertices: &[Vec2]) -> Mesh {
-    let positions: Vec<[f32; 3]> = vertices
-        .iter()
-        .map(|v| [v.x, -v.y, 0.0])
-        .collect();
+    let positions: Vec<[f32; 3]> = vertices.iter().map(|v| [v.x, -v.y, 0.0]).collect();
     let mut indices = Vec::with_capacity((vertices.len() - 2) * 3);
     for i in 1..vertices.len() - 1 {
         indices.extend_from_slice(&[0, i as u32, (i + 1) as u32]);
@@ -212,7 +213,10 @@ pub fn setup_lander(
     ));
 }
 
-pub fn update_lander_body(mut lander: Query<&mut Transform, With<LanderBody>>, game: Res<GameState>) {
+pub fn update_lander_body(
+    mut lander: Query<&mut Transform, With<LanderBody>>,
+    game: Res<GameState>,
+) {
     let cam = game.camera_offset();
     let pos = game.lander.body.pos;
     let screen = world_to_screen(pos, cam);
@@ -252,7 +256,13 @@ fn layout_hud_lines(
     line_step: f32,
     font_size: f32,
     hud: &mut Query<
-        (&HudLine, &mut Transform, &mut Text2d, &mut TextFont),
+        (
+            &HudLine,
+            &mut Transform,
+            &mut Text2d,
+            &mut TextFont,
+            &mut TextColor,
+        ),
         (
             With<HudLine>,
             Without<HudPanel>,
@@ -261,9 +271,20 @@ fn layout_hud_lines(
         ),
     >,
 ) {
-    for (HudLine(i), mut transform, _, mut font) in hud {
+    for (HudLine(i), mut transform, _, mut font, _) in hud {
         transform.translation = Vec3::new(hud_left, hud_top - *i as f32 * line_step, 1.0);
         font.font_size = FontSize::Px(font_size);
+    }
+}
+
+fn landing_limit_color(value: f32, limit: f32) -> Color {
+    let mag = value.abs();
+    if mag <= limit {
+        GREEN
+    } else if mag <= limit * 1.75 {
+        AMBER
+    } else {
+        LIMIT_RED
     }
 }
 
@@ -276,6 +297,7 @@ pub fn draw_world(mut gizmos: Gizmos, game: Res<GameState>, time: Res<Time>) {
 
     draw_stars(&mut gizmos, &game.world, cam);
     draw_terrain(&mut gizmos, &game.world, cam);
+    draw_pad_cue(&mut gizmos, &game.world, cam);
     draw_lander(
         &mut gizmos,
         &game.lander,
@@ -321,11 +343,52 @@ fn draw_star_dot(gizmos: &mut Gizmos, x: f32, y: f32, brightness: f32) {
     };
     let size = 1.0 + brightness * 1.0;
     let c = to_bevy(Vec2::new(x, y));
-    line_2d(gizmos, Vec2::new(x - size, y), Vec2::new(x + size, y), color);
-    line_2d(gizmos, Vec2::new(x, y - size), Vec2::new(x, y + size), color);
+    line_2d(
+        gizmos,
+        Vec2::new(x - size, y),
+        Vec2::new(x + size, y),
+        color,
+    );
+    line_2d(
+        gizmos,
+        Vec2::new(x, y - size),
+        Vec2::new(x, y + size),
+        color,
+    );
     if brightness > 0.85 {
         gizmos.circle_2d(c, 0.6, color);
     }
+}
+
+fn draw_pad_cue(gizmos: &mut Gizmos, world: &World, cam: Vec2) {
+    let pad = world_to_screen(Vec2::new(world.pad_center_x, world.pad_y), cam);
+    const MARGIN: f32 = 18.0;
+    let off_left = pad.x < MARGIN;
+    let off_right = pad.x > SCREEN_WIDTH - MARGIN;
+    let off_top = pad.y < MARGIN;
+    let off_bottom = pad.y > SCREEN_HEIGHT - MARGIN;
+    if !off_left && !off_right && !off_top && !off_bottom {
+        return;
+    }
+
+    let x = pad.x.clamp(MARGIN, SCREEN_WIDTH - MARGIN);
+    let y = pad.y.clamp(MARGIN + 28.0, SCREEN_HEIGHT - MARGIN);
+    let dir = if off_left {
+        Vec2::new(-1.0, 0.0)
+    } else if off_right {
+        Vec2::new(1.0, 0.0)
+    } else if off_bottom {
+        Vec2::new(0.0, 1.0)
+    } else {
+        Vec2::new(0.0, -1.0)
+    };
+
+    let tip = Vec2::new(x, y);
+    let back = tip - dir * 12.0;
+    let perp = Vec2::new(-dir.y, dir.x) * 7.0;
+    line_2d(gizmos, tip, back + perp, BRIGHT_GREEN);
+    line_2d(gizmos, tip, back - perp, BRIGHT_GREEN);
+    line_2d(gizmos, back + perp, back - perp, BRIGHT_GREEN);
 }
 
 fn draw_terrain(gizmos: &mut Gizmos, world: &World, cam: Vec2) {
@@ -489,15 +552,7 @@ fn draw_distance_craters(gizmos: &mut Gizmos, world: &World, cam: Vec2) {
             let depth = 0.48 + hash * 0.1;
 
             draw_aligned_crater(
-                gizmos,
-                rim_left,
-                rim_right,
-                inward,
-                radius,
-                embed,
-                depth,
-                color,
-                14,
+                gizmos, rim_left, rim_right, inward, radius, embed, depth, color, 14,
             );
 
             if every_50 {
@@ -535,13 +590,7 @@ fn draw_distance_craters(gizmos: &mut Gizmos, world: &World, cam: Vec2) {
     }
 }
 
-fn draw_lander(
-    gizmos: &mut Gizmos,
-    lander: &Lander,
-    cam: Vec2,
-    show_plumes: bool,
-    elapsed: f32,
-) {
+fn draw_lander(gizmos: &mut Gizmos, lander: &Lander, cam: Vec2, show_plumes: bool, elapsed: f32) {
     let pos = lander.body.pos;
     let rot = |local: Vec2| pos + lander.body.rotate_local_to_world(local);
 
@@ -732,7 +781,11 @@ fn draw_dust_kickup(
             let sign = if rng.gen_bool(0.5) { 1.0 } else { -1.0 };
             let dir = (tangent * sign + up * rng.gen_range(0.08..0.22)).normalize_or_zero();
             let len_m = rng.gen_range(0.6..2.2) * intensity * DUST_LENGTH_SCALE;
-            (dir, len_m, if rng.gen_bool(0.4) { GREEN } else { DIM_GREEN })
+            (
+                dir,
+                len_m,
+                if rng.gen_bool(0.4) { GREEN } else { DIM_GREEN },
+            )
         } else if kind < 7 {
             // Lofted kick-up — steep rise with sideways drift.
             let dir = (up * rng.gen_range(0.55..1.0) + tangent * rng.gen_range(-0.65..0.65))
@@ -799,6 +852,29 @@ mod dust_tests {
     }
 }
 
+#[cfg(test)]
+mod hud_tests {
+    use super::*;
+
+    #[test]
+    fn landing_limits_shift_hud_color() {
+        assert_eq!(landing_limit_color(2.9, MAX_LANDING_VY), GREEN);
+        assert_eq!(landing_limit_color(-3.0, MAX_LANDING_VY), GREEN);
+        assert_eq!(landing_limit_color(4.0, MAX_LANDING_VY), AMBER);
+        assert_eq!(landing_limit_color(6.0, MAX_LANDING_VY), LIMIT_RED);
+        assert_eq!(landing_limit_color(1.9, MAX_LANDING_VX), GREEN);
+        assert_eq!(landing_limit_color(-36.0, MAX_LANDING_VX), LIMIT_RED);
+        assert_eq!(
+            landing_limit_color(14.0_f32.to_radians(), MAX_LANDING_ANGLE),
+            GREEN
+        );
+        assert_eq!(
+            landing_limit_color(20.1_f32.to_radians(), MAX_LANDING_ANGLE),
+            AMBER
+        );
+    }
+}
+
 #[allow(clippy::type_complexity)]
 pub fn update_hud(
     time: Res<Time>,
@@ -815,7 +891,13 @@ pub fn update_hud(
         ),
     >,
     mut hud: Query<
-        (&HudLine, &mut Transform, &mut Text2d, &mut TextFont),
+        (
+            &HudLine,
+            &mut Transform,
+            &mut Text2d,
+            &mut TextFont,
+            &mut TextColor,
+        ),
         (
             With<HudLine>,
             Without<HudPanel>,
@@ -871,17 +953,14 @@ pub fn update_hud(
     let hud_top = window_h * 0.5 - margin;
 
     if let Ok(mut panel) = hud_panel.single_mut() {
-        panel.translation = Vec3::new(
-            hud_left - pad + bg_w * 0.5,
-            hud_top + pad - bg_h * 0.5,
-            0.0,
-        );
+        panel.translation = Vec3::new(hud_left - pad + bg_w * 0.5, hud_top + pad - bg_h * 0.5, 0.0);
         panel.scale = Vec3::splat(scale);
     }
 
     layout_hud_lines(hud_left, hud_top, line_step, hud_font, &mut hud);
 
     let alt = game.world.clearance_above_terrain(&game.lander.hull_world);
+    let range = game.world.pad_center_x - game.lander.body.pos.x;
     let vy = game.lander.body.vel.y;
     let vx = game.lander.body.vel.x;
     let angle_deg = game.lander.body.angle.to_degrees();
@@ -900,6 +979,7 @@ pub fn update_hud(
 
     let lines = [
         format!("ALT  {:>6.0} m", alt),
+        format!("RNG  {:>6.0} m", range),
         format!("VVEL {:>6.1} m/s", vy),
         format!("HVEL {:>6.1} m/s", vx),
         format!("ANG  {:>6.1} deg", angle_deg),
@@ -907,10 +987,23 @@ pub fn update_hud(
         format!("AP   {:>6}", ap),
         format!("FPS  {:>6.0}", fps),
     ];
+    let colors = [
+        GREEN,
+        GREEN,
+        landing_limit_color(vy, MAX_LANDING_VY),
+        landing_limit_color(vx, MAX_LANDING_VX),
+        landing_limit_color(game.lander.body.angle, MAX_LANDING_ANGLE),
+        GREEN,
+        GREEN,
+        GREEN,
+    ];
 
-    for (HudLine(i), _, mut text, _) in &mut hud {
+    for (HudLine(i), _, mut text, _, mut color) in &mut hud {
         if let Some(line) = lines.get(*i) {
             text.0 = line.clone();
+        }
+        if let Some(line_color) = colors.get(*i) {
+            color.0 = *line_color;
         }
     }
 
@@ -937,9 +1030,9 @@ pub fn update_hud(
             }
             GameStatus::Crashed => {
                 **text = match game.crash_reason.label() {
-                    Some(reason) => format!(
-                        "CRASHED ({reason}) - Press R to retry, N for new terrain"
-                    ),
+                    Some(reason) => {
+                        format!("CRASHED ({reason}) - Press R to retry, N for new terrain")
+                    }
                     None => "CRASHED - Press R to retry, N for new terrain".into(),
                 }
                 .into();

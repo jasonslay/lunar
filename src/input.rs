@@ -1,11 +1,11 @@
 use bevy::input::keyboard::KeyCode;
 use bevy::prelude::*;
 
-use crate::lander::HOVER_THROTTLE;
-
 #[derive(Resource, Default)]
 pub struct ThrustInput {
     pub main: f32,
+    /// True when the pilot is holding hover / low thrust.
+    pub hover: bool,
     pub tilt_left: f32,
     pub tilt_right: f32,
     pub toggle_autopilot: bool,
@@ -13,28 +13,16 @@ pub struct ThrustInput {
     pub new_level: bool,
 }
 
-pub fn read_player_input(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    mut input: ResMut<ThrustInput>,
-) {
-    let full_main = keyboard.any_pressed([
-        KeyCode::ArrowUp,
-        KeyCode::KeyW,
-        KeyCode::Space,
-    ]);
+pub fn read_player_input(keyboard: Res<ButtonInput<KeyCode>>, mut input: ResMut<ThrustInput>) {
+    let full_main = keyboard.any_pressed([KeyCode::ArrowUp, KeyCode::KeyW, KeyCode::Space]);
     let low_main = keyboard.any_pressed([
         KeyCode::ArrowDown,
         KeyCode::KeyS,
         KeyCode::ShiftLeft,
         KeyCode::ShiftRight,
     ]);
-    input.main = if full_main {
-        1.0
-    } else if low_main {
-        HOVER_THROTTLE
-    } else {
-        0.0
-    };
+    input.hover = low_main && !full_main;
+    input.main = if full_main { 1.0 } else { 0.0 };
 
     input.tilt_left = if keyboard.any_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) {
         1.0
@@ -90,21 +78,24 @@ fn merge_touch_input(input: &mut ThrustInput) {
 
     let touch_main = read_f32("main");
     let touch_low = read_f32("low");
-    let touch_throttle = if touch_main > 0.0 {
-        1.0
-    } else if touch_low > 0.0 {
-        HOVER_THROTTLE
-    } else {
-        0.0
-    };
-    input.main = input.main.max(touch_throttle);
+    if touch_main > 0.0 {
+        input.main = 1.0;
+        input.hover = false;
+    } else if touch_low > 0.0 && input.main < 1.0 {
+        input.hover = true;
+        input.main = 0.0;
+    }
     input.tilt_left = input.tilt_left.max(read_f32("tilt_left"));
     input.tilt_right = input.tilt_right.max(read_f32("tilt_right"));
     input.toggle_autopilot |= read_bool("toggle_autopilot");
     input.reset |= read_bool("reset");
     input.new_level |= read_bool("new_level");
 
-    let _ = Reflect::set(obj, &JsValue::from_str("toggle_autopilot"), &JsValue::from(false));
+    let _ = Reflect::set(
+        obj,
+        &JsValue::from_str("toggle_autopilot"),
+        &JsValue::from(false),
+    );
     let _ = Reflect::set(obj, &JsValue::from_str("reset"), &JsValue::from(false));
     let _ = Reflect::set(obj, &JsValue::from_str("new_level"), &JsValue::from(false));
 }

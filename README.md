@@ -11,7 +11,7 @@ A physics-based 2D lunar lander built in Rust with [Bevy](https://bevyengine.org
 - **Procedural terrain** — rolling hills with a flat pad in the left portion of a 760 m wide map
 - **Apollo-style approach** — spawn 520 m downrange at ~36 m/s horizontal velocity toward the pad
 - **Autopilot** — press `P` for guided landing with attitude damping and glide-slope guidance
-- **Retro HUD** — altitude above local terrain, velocities, angle, fuel, autopilot status
+- **Retro HUD** — altitude, signed range to the pad, velocities, angle, fuel, autopilot status. Speed and tilt turn amber/red past the landing limits
 - **Landing score** — up to 10,000 points from remaining fuel and how soft the touchdown was
 
 ## Screenshots
@@ -58,14 +58,16 @@ Each deploy to `main` publishes a GitHub Release from the semver in `Cargo.toml`
 | Key | Action |
 |-----|--------|
 | `Up` / `W` / `Space` | Main engine (full thrust) |
-| `Down` / `S` / `Shift` | Main engine (hover / low thrust) |
+| `Down` / `S` / `Shift` | Main engine hover thrust (compensates for pitch) |
 | `Left` / `A` | Tilt left (CCW) |
 | `Right` / `D` | Tilt right (CW) |
 | `P` | Toggle autopilot |
 | `R` | Reset current terrain |
 | `N` | New procedural terrain (new seed) |
 
-On touch devices, on-screen buttons appear below the game (hold ◀ LO ▲ ▶ to fly; tap AP / R / N for actions).
+On touch devices, on-screen buttons appear below the game (hold ◀ LO ▲ ▶ to fly; LO is pitch-aware hover thrust; tap AP / R / N for actions).
+
+`RNG` is signed meters to pad center: negative means the pad is to the left. An edge arrow points at the pad while it is off-screen.
 
 ## Landing criteria
 
